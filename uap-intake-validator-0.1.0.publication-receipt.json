@@ -1,0 +1,43 @@
+{
+  "schema": "lyta-publication-receipt/v1",
+  "receipt_version": "1.0.0",
+  "published_at_utc": "2026-08-06T04:02:32Z",
+  "repository": {
+    "url": "https://github.com/Kubo-cmd/uap-intake-validator",
+    "visibility": "PUBLIC",
+    "default_branch": "main",
+    "source_commit": "687d263dba1b5409037256a1c7ccbcca225ca20f"
+  },
+  "release": {
+    "tag": "v0.1.0",
+    "url": "https://github.com/Kubo-cmd/uap-intake-validator/releases/tag/v0.1.0",
+    "draft": false,
+    "prerelease": false
+  },
+  "verified_assets": [
+    {
+      "filename": "uap-intake-validator-0.1.0.tar.gz",
+      "sha256": "819617449af7122350db0f88ffef3adf0b0c0cad65ceaa8a426c0e8ab347ff9e"
+    },
+    {
+      "filename": "uap-intake-validator-0.1.0.tar.gz.sha256",
+      "sha256": "ffb32578d17ce97021a9532cd5c97788f1d8af8e3e6063099363385ab33fb7f2"
+    },
+    {
+      "filename": "uap-intake-validator-0.1.0.release-seal.json",
+      "sha256": "48ff15bf8dc9b77f393eefdbc768b7297be559abfbe35abe7043c3eb8af10b00"
+    },
+    {
+      "filename": "uap-intake-validator-0.1.0.relic.json",
+      "sha256": "65f509c5e20dc71479704874882ae221e78849e14882788da63219785c597d2e"
+    }
+  ],
+  "verification": {
+    "remote_branch_matches_source_commit": true,
+    "remote_tag_matches_source_commit": true,
+    "downloaded_assets_match_local_bytes": true,
+    "checksum_sidecar_passed_after_download": true
+  },
+  "prepublication_seal_note": "The immutable release seal records USER_GATED_NOT_PERFORMED because it was generated before authorization. This separate receipt witnesses the subsequently authorized publication without rewriting the sealed candidate.",
+  "sigil": "UAP-PUBLICATION-v1-FC59EB7CE4C95790"
+}

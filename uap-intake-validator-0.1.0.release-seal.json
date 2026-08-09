@@ -1,0 +1,81 @@
+{
+  "schema": "lyta-local-release-seal/v1",
+  "seal_version": "1.0.0",
+  "created_utc": "2026-08-06T02:18:30Z",
+  "scope": "local_release_readiness_only",
+  "artifact": {
+    "name": "uap-intake-validator",
+    "version": "0.1.0",
+    "source_commit": "687d263dba1b5409037256a1c7ccbcca225ca20f",
+    "archive_filename": "uap-intake-validator-0.1.0.tar.gz",
+    "archive_sha256": "819617449af7122350db0f88ffef3adf0b0c0cad65ceaa8a426c0e8ab347ff9e",
+    "archive_regular_files": 28,
+    "tracked_regular_files": 28
+  },
+  "scientific_scope": {
+    "classification": "experimental, simulation-evaluated, open-source validation and research tool",
+    "does_not_prove_or_disprove_sightings": true,
+    "does_not_identify_objects_or_explain_events": true,
+    "does_not_claim_field_or_population_validation": true,
+    "does_not_claim_universal_95_percent_coverage": true,
+    "evaluation_basis": "fixed synthetic evaluation distribution"
+  },
+  "frozen_holdout": {
+    "decision": "NOT_COUNCIL_CONFORMANT",
+    "council_inferential_status": "UNDETERMINED",
+    "append_only": true,
+    "rerun_performed": false,
+    "rerun_or_reinterpretation_authorized": false
+  },
+  "verification": {
+    "canonical_runtime_tests": "PASS",
+    "direct_api_scope_mutation_probe": "PASS_FAILS_CLOSED",
+    "legacy_alias_mutation_probe": "PASS_FAILS_CLOSED",
+    "frozen_evidence_lifecycle_tests": "PASS",
+    "read_only_frozen_verifier": "PASS",
+    "deterministic_archive_rebuild": "PASS",
+    "source_archive_closure": "28/28_EXACT",
+    "unsafe_archive_members": 0,
+    "changed_file_security_scan": "CLEAN",
+    "repository_state": "ONE_COMMIT_CLEAN_NO_REMOTE"
+  },
+  "council": {
+    "delegation_id": "deleg_e7ffe8ea",
+    "independent_review_workstreams": 3,
+    "votes": [
+      {
+        "workstream": "ORACLE_CRITIC",
+        "vote": "APPROVE"
+      },
+      {
+        "workstream": "GUARDIAN_CIPHER",
+        "vote": "APPROVE"
+      },
+      {
+        "workstream": "WITNESS_EXECUTOR",
+        "vote": "APPROVE"
+      }
+    ],
+    "unanimous": true,
+    "dissent": [],
+    "stale_prior_candidate": {
+      "source_commit": "af07d82ec738fa970127d9215532172b9fd1b339",
+      "archive_sha256": "45744c7ce3d971da1a2ed6605ce0c94fe5c90db86a52eee575d832b3573c6a4e",
+      "status": "STALE_FOR_LIVE_CANDIDATE"
+    }
+  },
+  "relic": {
+    "filename": "uap-intake-validator-0.1.0.relic.json",
+    "sha256": "65f509c5e20dc71479704874882ae221e78849e14882788da63219785c597d2e",
+    "sigil": "LYTA-SIGIL-v380-828A78F9E6FD815D",
+    "binding_sigil": "UAP-VALIDATION-v0.1.0-889D6910C9ABD679"
+  },
+  "external_actions": {
+    "repository_created": false,
+    "pushed": false,
+    "published": false,
+    "deployed": false,
+    "submission_performed": false,
+    "status": "USER_GATED_NOT_PERFORMED"
+  }
+}
