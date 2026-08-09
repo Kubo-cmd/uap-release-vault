@@ -13,6 +13,8 @@ import verify_vault
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = "uap-intake-validator-0.1.0.tar.gz"
 RECEIPT = "uap-intake-validator-0.1.0.publication-receipt.json"
+SEAL = "uap-intake-validator-0.1.0.release-seal.json"
+RELIC = "uap-intake-validator-0.1.0.relic.json"
 
 
 class VaultVerificationTests(unittest.TestCase):
@@ -26,6 +28,27 @@ class VaultVerificationTests(unittest.TestCase):
 
     def save_manifest(self, root: Path, manifest: dict) -> None:
         (root / "VAULT.json").write_text(json.dumps(manifest))
+
+    def save_json(self, path: Path, value: dict) -> None:
+        path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+
+    def rebind_manifest(self, root: Path, names: set[str]) -> None:
+        manifest = self.load_manifest(root)
+        for record in manifest["artifacts"]:
+            if record["path"] in names:
+                path = root / record["path"]
+                record["size"] = path.stat().st_size
+                record["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.save_manifest(root, manifest)
+
+    def rebind_receipt_asset(self, root: Path, name: str) -> None:
+        receipt_path = root / RECEIPT
+        receipt = json.loads(receipt_path.read_text())
+        for asset in receipt["verified_assets"]:
+            if asset["filename"] == name:
+                asset["sha256"] = hashlib.sha256((root / name).read_bytes()).hexdigest()
+                break
+        self.save_json(receipt_path, receipt)
 
     def test_canonical_vault_passes(self):
         result = verify_vault.verify(ROOT)
@@ -87,6 +110,47 @@ class VaultVerificationTests(unittest.TestCase):
             with self.assertRaisesRegex(verify_vault.VerificationError, "manifest keys"):
                 verify_vault.verify(root)
 
+    def test_unknown_receipt_key_fails_after_rebinding(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.copy_vault(root)
+            receipt_path = root / RECEIPT
+            receipt = json.loads(receipt_path.read_text())
+            receipt["unknown_probe"] = True
+            self.save_json(receipt_path, receipt)
+            self.rebind_manifest(root, {RECEIPT})
+            with self.assertRaisesRegex(verify_vault.VerificationError, "publication receipt keys"):
+                verify_vault.verify(root)
+
+    def test_unknown_seal_key_fails_after_rebinding(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.copy_vault(root)
+            seal_path = root / SEAL
+            seal = json.loads(seal_path.read_text())
+            seal["unknown_probe"] = True
+            self.save_json(seal_path, seal)
+            self.rebind_receipt_asset(root, SEAL)
+            self.rebind_manifest(root, {SEAL, RECEIPT})
+            with self.assertRaisesRegex(verify_vault.VerificationError, "release seal keys"):
+                verify_vault.verify(root)
+
+    def test_malformed_relic_json_fails_after_rebinding(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.copy_vault(root)
+            relic_path = root / RELIC
+            relic_path.write_bytes(b"not-json\n")
+            seal_path = root / SEAL
+            seal = json.loads(seal_path.read_text())
+            seal["relic"]["sha256"] = hashlib.sha256(relic_path.read_bytes()).hexdigest()
+            self.save_json(seal_path, seal)
+            self.rebind_receipt_asset(root, RELIC)
+            self.rebind_receipt_asset(root, SEAL)
+            self.rebind_manifest(root, {RELIC, SEAL, RECEIPT})
+            with self.assertRaisesRegex(verify_vault.VerificationError, "cannot parse"):
+                verify_vault.verify(root)
+
     def test_boolean_size_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -132,6 +196,30 @@ class VaultVerificationTests(unittest.TestCase):
             self.save_manifest(root, manifest)
             with self.assertRaisesRegex(verify_vault.VerificationError, "case-folding"):
                 verify_vault.verify(root)
+
+    def test_post_hash_archive_symlink_swap_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.copy_vault(root)
+            archive = root / ARCHIVE
+            alternate = root / "alternate-valid.tar.gz"
+            alternate.write_bytes(archive.read_bytes() + b"\0")
+            real_digest = verify_vault.digest
+            swapped = False
+
+            def swapping_digest(path):
+                nonlocal swapped
+                result = real_digest(path)
+                if path.name == archive.name and not swapped:
+                    swapped = True
+                    path.unlink()
+                    path.symlink_to(alternate.name)
+                return result
+
+            with mock.patch.object(verify_vault, "digest", side_effect=swapping_digest):
+                with self.assertRaisesRegex(verify_vault.VerificationError, "regular file"):
+                    verify_vault.verify(root)
+            self.assertTrue(swapped)
 
     def test_mutation_during_hashing_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
