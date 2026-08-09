@@ -1,37 +1,55 @@
-# releases
+# Release integrity vault
 
-Artifact vault: cryptographically-sealed release artifacts for LYTA-published
-software. Append-only. Each release ships a tarball, its SHA-256, a release
-seal, a relic, and a publication receipt.
+This repository is the independent, append-only recovery mirror for published LYTA software artifacts. It is not an application source tree and it is not a replacement for GitHub's Releases page.
 
-## Contents
+## Why it exists
 
-### uap-intake-validator 0.1.0
+A release attached to its source repository can be replaced or removed. This vault stores the same frozen bytes in a separate Git history and binds them with a machine-readable manifest. That gives each release a second recovery path and makes accidental drift detectable.
 
-- `uap-intake-validator-0.1.0.tar.gz` — source archive (28 regular files)
-- `uap-intake-validator-0.1.0.tar.gz.sha256` — archive digest
-- `uap-intake-validator-0.1.0.release-seal.json` — local-release-readiness seal
-  (schema `lyta-local-release-seal/v1`); binds archive SHA-256
-  `819617449af7122350db0f88ffef3adf0b0c0cad65ceaa8a426c0e8ab347ff9e`
-- `uap-intake-validator-0.1.0.relic.json` — relic marker
-- `uap-intake-validator-0.1.0.publication-receipt.json` — publication receipt
-  (schema `lyta-publication-receipt/v1`); binds the GitHub repo, tag v0.1.0,
-  and per-asset digests
+The boundary is intentionally honest: both repositories currently share one hosting account, so this protects against accidental source-repository changes and loss of release attachments—not full account compromise.
 
-## Verify
+## Current release
+
+`uap-intake-validator` v0.1.0 is complete and frozen here as five artifacts:
+
+- source archive
+- SHA-256 sidecar
+- local-readiness release seal
+- relic marker
+- publication receipt
+
+The working software, methodology, tests, and scientific evidence remain in the public repository named `uap-intake-validator`. The append-only status history lives in `uap-witness-validator`.
+
+## Verify offline
+
+Python 3.9+ and the standard library are sufficient:
 
 ```bash
-shasum -a 256 -c uap-intake-validator-0.1.0.tar.gz.sha256
-# then compare the archive digest against release-seal.json and
-# publication-receipt.json — all three must agree.
+python3 verify_vault.py
+python3 -m unittest discover -s tests -v
 ```
 
-## Related
+The verifier checks:
 
-- Source: https://github.com/Kubo-cmd/uap-intake-validator
-- Working tree / status record: https://github.com/Kubo-cmd/uap-witness-validator
+- exact artifact member set, sizes, and SHA-256 digests from `VAULT.json`
+- checksum-sidecar syntax and archive binding
+- release-seal bindings to the archive and relic
+- publication-receipt bindings to every independently listed asset
+- archive path safety, member uniqueness, one-root layout, and regular-file count
+- absence of unlisted files using the same release prefix
 
-Scientific scope (from the seal): experimental, simulation-evaluated,
-open-source validation and research tool. Does not prove or disprove sightings;
-does not identify objects or explain events; no field or population validation
-claimed; no universal 95% coverage claim.
+Any mismatch exits nonzero.
+
+## Append-only contract
+
+Published artifact bytes are never rewritten. A future release receives new filenames and a new manifest entry or manifest version. Corrections are additive records that identify the superseded statement; they do not silently replace historical bytes.
+
+## Repository roles
+
+| Repository | Responsibility |
+|---|---|
+| `uap-intake-validator` | Canonical software and scientific evidence |
+| `uap-witness-validator` | Solver-free status and evidence ledger |
+| `releases` | Frozen artifact recovery and integrity verification |
+
+This separation is useful only because each repository has one non-overlapping job.

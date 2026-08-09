@@ -1,0 +1,34 @@
+{
+  "schema": "lyta-release-vault/v1",
+  "vault_mode": "append-only",
+  "project": "uap-intake-validator",
+  "release": "0.1.0",
+  "canonical_tag": "v0.1.0",
+  "artifacts": [
+    {
+      "path": "uap-intake-validator-0.1.0.publication-receipt.json",
+      "size": 1673,
+      "sha256": "53af76094856cac99a0dcc01886a393d993fca00636b7b41eb3484a195bbd495"
+    },
+    {
+      "path": "uap-intake-validator-0.1.0.release-seal.json",
+      "size": 2777,
+      "sha256": "48ff15bf8dc9b77f393eefdbc768b7297be559abfbe35abe7043c3eb8af10b00"
+    },
+    {
+      "path": "uap-intake-validator-0.1.0.relic.json",
+      "size": 155,
+      "sha256": "65f509c5e20dc71479704874882ae221e78849e14882788da63219785c597d2e"
+    },
+    {
+      "path": "uap-intake-validator-0.1.0.tar.gz",
+      "size": 2869051,
+      "sha256": "819617449af7122350db0f88ffef3adf0b0c0cad65ceaa8a426c0e8ab347ff9e"
+    },
+    {
+      "path": "uap-intake-validator-0.1.0.tar.gz.sha256",
+      "size": 100,
+      "sha256": "ffb32578d17ce97021a9532cd5c97788f1d8af8e3e6063099363385ab33fb7f2"
+    }
+  ]
+}
