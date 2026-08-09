@@ -8,12 +8,100 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
+import stat
 import sys
 import tarfile
 
 
 class VerificationError(RuntimeError):
     pass
+
+
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+PORTABLE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+MAX_JSON_BYTES = 1024 * 1024
+
+
+def _snapshot(value: os.stat_result) -> tuple:
+    return (
+        value.st_dev,
+        value.st_ino,
+        value.st_mode,
+        value.st_nlink,
+        value.st_size,
+        value.st_mtime_ns,
+        value.st_ctime_ns,
+    )
+
+
+def _open_held(path: Path) -> int:
+    flags = os.O_RDONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        raise VerificationError(f"cannot open regular file: {path.name}") from exc
+    before = os.fstat(descriptor)
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+        os.close(descriptor)
+        raise VerificationError(f"not a single-link regular file: {path.name}")
+    return descriptor
+
+
+def _confirm_stable(path: Path, descriptor: int, before: os.stat_result) -> None:
+    after = os.fstat(descriptor)
+    try:
+        pathname = os.stat(path, follow_symlinks=False)
+    except OSError as exc:
+        raise VerificationError(f"file changed while reading: {path.name}") from exc
+    if _snapshot(before) != _snapshot(after):
+        raise VerificationError(f"file changed while reading: {path.name}")
+    if (pathname.st_dev, pathname.st_ino) != (before.st_dev, before.st_ino):
+        raise VerificationError(f"file replaced while reading: {path.name}")
+
+
+def digest(path: Path) -> tuple[str, int]:
+    descriptor = _open_held(path)
+    try:
+        before = os.fstat(descriptor)
+        value = hashlib.sha256()
+        while True:
+            chunk = os.read(descriptor, 1024 * 1024)
+            if not chunk:
+                break
+            value.update(chunk)
+        _confirm_stable(path, descriptor, before)
+        return value.hexdigest(), before.st_size
+    except OSError as exc:
+        raise VerificationError(f"cannot hash file: {path.name}") from exc
+    finally:
+        os.close(descriptor)
+
+
+def read_held(path: Path, limit: int = MAX_JSON_BYTES) -> bytes:
+    descriptor = _open_held(path)
+    try:
+        before = os.fstat(descriptor)
+        if before.st_size > limit:
+            raise VerificationError(f"file exceeds size limit: {path.name}")
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(descriptor, min(65536, limit + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > limit:
+                raise VerificationError(f"file exceeds size limit: {path.name}")
+        _confirm_stable(path, descriptor, before)
+        return b"".join(chunks)
+    except OSError as exc:
+        raise VerificationError(f"cannot read file: {path.name}") from exc
+    finally:
+        os.close(descriptor)
 
 
 def load_json(path: Path) -> dict:
@@ -25,31 +113,35 @@ def load_json(path: Path) -> dict:
             result[key] = value
         return result
 
+    def reject_constant(value):
+        raise VerificationError(f"non-finite JSON value in {path.name}: {value}")
+
     try:
-        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=reject_duplicates)
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        text = read_held(path).decode("utf-8")
+        value = json.loads(
+            text,
+            object_pairs_hook=reject_duplicates,
+            parse_constant=reject_constant,
+        )
+    except (UnicodeError, json.JSONDecodeError) as exc:
         raise VerificationError(f"cannot parse {path.name}") from exc
     if not isinstance(value, dict):
         raise VerificationError(f"{path.name} must contain a JSON object")
     return value
 
 
-def digest(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def require_regular(root: Path, relative: str) -> Path:
+    if not isinstance(relative, str) or not relative or relative != os.path.basename(relative):
+        raise VerificationError("artifact paths must be root-level filenames")
+    if "/" in relative or "\\" in relative or relative in {".", ".."}:
+        raise VerificationError("invalid artifact path")
     candidate = root / relative
     try:
-        stat = candidate.lstat()
+        value = candidate.lstat()
     except OSError as exc:
         raise VerificationError(f"missing artifact: {relative}") from exc
-    if not candidate.is_file() or candidate.is_symlink():
-        raise VerificationError(f"artifact is not a regular file: {relative}")
+    if not stat.S_ISREG(value.st_mode) or value.st_nlink != 1:
+        raise VerificationError(f"artifact is not a single-link regular file: {relative}")
     if candidate.resolve().parent != root.resolve():
         raise VerificationError(f"artifact escapes vault root: {relative}")
     return candidate
@@ -86,35 +178,68 @@ def verify_tar(path: Path, expected_count: int) -> None:
 def verify(root: Path) -> dict:
     root = root.resolve()
     manifest = load_json(require_regular(root, "VAULT.json"))
-    if manifest.get("schema") != "lyta-release-vault/v1":
+    required_manifest_keys = {
+        "schema", "vault_mode", "project", "release", "canonical_tag", "artifacts"
+    }
+    if set(manifest) != required_manifest_keys:
+        raise VerificationError("vault manifest keys are invalid")
+    if manifest["schema"] != "lyta-release-vault/v1":
         raise VerificationError("unsupported vault schema")
-    if manifest.get("vault_mode") != "append-only":
+    if manifest["vault_mode"] != "append-only":
         raise VerificationError("vault must declare append-only mode")
-    artifacts = manifest.get("artifacts")
+    project = manifest["project"]
+    release = manifest["release"]
+    canonical_tag = manifest["canonical_tag"]
+    if not isinstance(project, str) or not PORTABLE_ID.fullmatch(project):
+        raise VerificationError("invalid project identifier")
+    if not isinstance(release, str) or not PORTABLE_ID.fullmatch(release):
+        raise VerificationError("invalid release identifier")
+    if canonical_tag != f"v{release}":
+        raise VerificationError("canonical tag does not match release")
+    artifacts = manifest["artifacts"]
     if not isinstance(artifacts, list) or not artifacts:
         raise VerificationError("vault must list artifacts")
 
+    paths = []
     observed = {}
+    folded = set()
     for record in artifacts:
         if not isinstance(record, dict) or set(record) != {"path", "size", "sha256"}:
             raise VerificationError("invalid artifact record")
         relative = record["path"]
-        if not isinstance(relative, str) or Path(relative).name != relative:
-            raise VerificationError("artifact paths must be root-level filenames")
+        if not isinstance(relative, str):
+            raise VerificationError("artifact path must be a string")
+        try:
+            relative.encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise VerificationError("artifact path must be ASCII") from exc
+        path = require_regular(root, relative)
         if relative in observed:
             raise VerificationError(f"duplicate artifact record: {relative}")
-        path = require_regular(root, relative)
-        if not isinstance(record["size"], int) or path.stat().st_size != record["size"]:
+        folded_name = relative.casefold()
+        if folded_name in folded:
+            raise VerificationError(f"case-folding artifact collision: {relative}")
+        folded.add(folded_name)
+        size = record["size"]
+        expected_digest = record["sha256"]
+        if type(size) is not int or size < 0:
+            raise VerificationError(f"invalid artifact size: {relative}")
+        if not isinstance(expected_digest, str) or not HEX64.fullmatch(expected_digest):
+            raise VerificationError(f"invalid artifact SHA-256: {relative}")
+        actual, actual_size = digest(path)
+        if actual_size != size:
             raise VerificationError(f"size mismatch: {relative}")
-        actual = digest(path)
-        if actual != record["sha256"]:
+        if actual != expected_digest:
             raise VerificationError(f"SHA-256 mismatch: {relative}")
         observed[relative] = actual
+        paths.append(relative)
+    if paths != sorted(paths):
+        raise VerificationError("artifact records must be sorted by filename")
 
-    prefix = f"{manifest.get('project')}-{manifest.get('release')}"
+    prefix = f"{project}-{release}"
     unlisted = sorted(
         path.name for path in root.iterdir()
-        if path.is_file() and path.name.startswith(prefix) and path.name not in observed
+        if path.name.startswith(prefix) and path.name not in observed
     )
     if unlisted:
         raise VerificationError(f"unlisted release artifact: {unlisted[0]}")
@@ -128,8 +253,8 @@ def verify(root: Path) -> dict:
     if set(observed) != required:
         raise VerificationError("vault release member set is incomplete or unexpected")
 
-    expected_sidecar = f"{observed[archive_name]}  {archive_name}\n"
-    if (root / sidecar_name).read_text(encoding="ascii") != expected_sidecar:
+    expected_sidecar = f"{observed[archive_name]}  {archive_name}\n".encode("ascii")
+    if read_held(root / sidecar_name) != expected_sidecar:
         raise VerificationError("checksum sidecar does not exactly bind the archive")
 
     seal = load_json(root / seal_name)
@@ -141,7 +266,7 @@ def verify(root: Path) -> dict:
     if artifact.get("archive_sha256") != observed[archive_name]:
         raise VerificationError("release seal archive digest mismatch")
     regular_count = artifact.get("archive_regular_files")
-    if not isinstance(regular_count, int) or regular_count < 1:
+    if type(regular_count) is not int or regular_count < 1:
         raise VerificationError("release seal file count is invalid")
     verify_tar(root / archive_name, regular_count)
     relic = seal.get("relic")
@@ -153,8 +278,8 @@ def verify(root: Path) -> dict:
     receipt = load_json(root / receipt_name)
     if receipt.get("schema") != "lyta-publication-receipt/v1":
         raise VerificationError("publication receipt schema is invalid")
-    release = receipt.get("release")
-    if not isinstance(release, dict) or release.get("tag") != manifest.get("canonical_tag"):
+    receipt_release = receipt.get("release")
+    if not isinstance(receipt_release, dict) or receipt_release.get("tag") != canonical_tag:
         raise VerificationError("publication receipt tag mismatch")
     verified_assets = receipt.get("verified_assets")
     if not isinstance(verified_assets, list):
@@ -164,8 +289,8 @@ def verify(root: Path) -> dict:
         if not isinstance(entry, dict) or set(entry) != {"filename", "sha256"}:
             raise VerificationError("invalid publication receipt asset")
         name = entry["filename"]
-        if name in bound:
-            raise VerificationError("duplicate publication receipt asset")
+        if not isinstance(name, str) or name in bound:
+            raise VerificationError("duplicate or invalid publication receipt asset")
         bound[name] = entry["sha256"]
     expected_bound = required - {receipt_name}
     if set(bound) != expected_bound:
@@ -176,8 +301,8 @@ def verify(root: Path) -> dict:
 
     return {
         "ok": True,
-        "project": manifest["project"],
-        "release": manifest["release"],
+        "project": project,
+        "release": release,
         "artifacts": len(observed),
         "archive_regular_files": regular_count,
     }
