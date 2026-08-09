@@ -22,6 +22,10 @@ class VerificationError(RuntimeError):
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 PORTABLE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 MAX_JSON_BYTES = 1024 * 1024
+CANONICAL_GITHUB_OWNER = "Kubo-cmd"
+CANONICAL_BINDING_SIGILS = {
+    ("uap-intake-validator", "0.1.0"): "UAP-VALIDATION-v0.1.0-889D6910C9ABD679",
+}
 
 
 def _snapshot(value: os.stat_result) -> tuple:
@@ -310,6 +314,9 @@ def validate_seal(seal: dict, project: str, release: str, archive_name: str) -> 
         raise VerificationError("release seal relic digest is invalid")
     if not isinstance(relic["sigil"], str) or not isinstance(relic["binding_sigil"], str):
         raise VerificationError("release seal relic sigils are invalid")
+    expected_binding_sigil = CANONICAL_BINDING_SIGILS.get((project, release))
+    if expected_binding_sigil is None or relic["binding_sigil"] != expected_binding_sigil:
+        raise VerificationError("release seal binding sigil is invalid")
     external = require_keys(seal["external_actions"], {
         "repository_created", "pushed", "published", "deployed", "submission_performed", "status",
     }, "release seal external actions")
@@ -319,7 +326,7 @@ def validate_seal(seal: dict, project: str, release: str, archive_name: str) -> 
     return artifact, relic
 
 
-def validate_receipt(receipt: dict, canonical_tag: str, source_commit: str) -> list:
+def validate_receipt(receipt: dict, project: str, canonical_tag: str, source_commit: str) -> list:
     require_keys(receipt, {
         "schema", "receipt_version", "published_at_utc", "repository", "release",
         "verified_assets", "verification", "prepublication_seal_note", "sigil",
@@ -333,13 +340,15 @@ def validate_receipt(receipt: dict, canonical_tag: str, source_commit: str) -> l
     repository = require_keys(receipt["repository"], {"url", "visibility", "default_branch", "source_commit"}, "publication receipt repository")
     if repository["source_commit"] != source_commit or repository["visibility"] != "PUBLIC" or repository["default_branch"] != "main":
         raise VerificationError("publication receipt repository binding is invalid")
-    if not isinstance(repository["url"], str) or not repository["url"].startswith("https://github.com/"):
+    expected_repository_url = f"https://github.com/{CANONICAL_GITHUB_OWNER}/{project}"
+    if repository["url"] != expected_repository_url:
         raise VerificationError("publication receipt repository URL is invalid")
     release_record = require_keys(receipt["release"], {"tag", "url", "draft", "prerelease"}, "publication receipt release")
     require_bool_fields(release_record, {"draft", "prerelease"}, "publication receipt release")
     if release_record["tag"] != canonical_tag or release_record["draft"] or release_record["prerelease"]:
         raise VerificationError("publication receipt release state is invalid")
-    if not isinstance(release_record["url"], str) or not release_record["url"].startswith("https://github.com/"):
+    expected_release_url = f"{expected_repository_url}/releases/tag/{canonical_tag}"
+    if release_record["url"] != expected_release_url:
         raise VerificationError("publication receipt release URL is invalid")
     verification = require_keys(receipt["verification"], {
         "remote_branch_matches_source_commit", "remote_tag_matches_source_commit",
@@ -468,7 +477,7 @@ def verify(root: Path) -> dict:
     validate_relic(relic, project, release, observed[archive_name], relic_binding)
 
     receipt = load_json_bytes(artifact_bytes[receipt_name], receipt_name)
-    verified_assets = validate_receipt(receipt, canonical_tag, artifact["source_commit"])
+    verified_assets = validate_receipt(receipt, project, canonical_tag, artifact["source_commit"])
     bound = {}
     for entry in verified_assets:
         if not isinstance(entry, dict) or set(entry) != {"filename", "sha256"}:

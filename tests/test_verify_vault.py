@@ -151,6 +151,32 @@ class VaultVerificationTests(unittest.TestCase):
             with self.assertRaisesRegex(verify_vault.VerificationError, "cannot parse"):
                 verify_vault.verify(root)
 
+    def test_receipt_authority_rebinding_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.copy_vault(root)
+            receipt_path = root / RECEIPT
+            receipt = json.loads(receipt_path.read_text())
+            receipt["repository"]["url"] = "https://github.com/example/unrelated"
+            receipt["release"]["url"] = "https://github.com/example/unrelated/releases/tag/v0.1.0"
+            self.save_json(receipt_path, receipt)
+            self.rebind_manifest(root, {RECEIPT})
+            with self.assertRaisesRegex(verify_vault.VerificationError, "repository URL"):
+                verify_vault.verify(root)
+
+    def test_binding_sigil_rebinding_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.copy_vault(root)
+            seal_path = root / SEAL
+            seal = json.loads(seal_path.read_text())
+            seal["relic"]["binding_sigil"] = "UNRELATED-BUT-NONEMPTY"
+            self.save_json(seal_path, seal)
+            self.rebind_receipt_asset(root, SEAL)
+            self.rebind_manifest(root, {SEAL, RECEIPT})
+            with self.assertRaisesRegex(verify_vault.VerificationError, "binding sigil"):
+                verify_vault.verify(root)
+
     def test_boolean_size_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
